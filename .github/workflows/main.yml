@@ -102,7 +102,7 @@ jobs:
             -DENABLE_FUZZING=OFF
           emmake make roblox -j$(nproc)
           mkdir -p ../dist
-          cp client/roblox.html ../dist/index.html
+          cp ../web/index.html ../dist/index.html
           cp client/roblox.js ../dist/
           cp client/roblox.wasm ../dist/
           [ -f client/roblox.data ] && cp client/roblox.data ../dist/ || true
