@@ -442,6 +442,33 @@ int cf_fromaxisangle(lua_State* L) {
     return 1;
 }
 
+CFrame cf_rot_x(double a) { CFrame o; o.r11 = std::cos(a); o.r12 = -std::sin(a); o.r21 = std::sin(a); o.r22 = std::cos(a); return o; }
+CFrame cf_rot_y(double a) { CFrame o; o.r00 = std::cos(a); o.r02 = std::sin(a); o.r20 = -std::sin(a); o.r22 = std::cos(a); return o; }
+CFrame cf_rot_z(double a) { CFrame o; o.r00 = std::cos(a); o.r01 = -std::sin(a); o.r10 = std::sin(a); o.r11 = std::cos(a); return o; }
+CFrame cf_mul3(const CFrame& a, const CFrame& b) {
+    CFrame o;
+    o.r00 = a.r00 * b.r00 + a.r01 * b.r10 + a.r02 * b.r20;
+    o.r01 = a.r00 * b.r01 + a.r01 * b.r11 + a.r02 * b.r21;
+    o.r02 = a.r00 * b.r02 + a.r01 * b.r12 + a.r02 * b.r22;
+    o.r10 = a.r10 * b.r00 + a.r11 * b.r10 + a.r12 * b.r20;
+    o.r11 = a.r10 * b.r01 + a.r11 * b.r11 + a.r12 * b.r21;
+    o.r12 = a.r10 * b.r02 + a.r11 * b.r12 + a.r12 * b.r22;
+    o.r20 = a.r20 * b.r00 + a.r21 * b.r10 + a.r22 * b.r20;
+    o.r21 = a.r20 * b.r01 + a.r21 * b.r11 + a.r22 * b.r21;
+    o.r22 = a.r20 * b.r02 + a.r21 * b.r12 + a.r22 * b.r22;
+    return o;
+}
+int cf_fromeuler_xyz(lua_State* L) {
+    const double x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2), z = luaL_checknumber(L, 3);
+    push_cframe(L, cf_mul3(cf_mul3(cf_rot_x(x), cf_rot_y(y)), cf_rot_z(z)));
+    return 1;
+}
+int cf_fromeuler_yxz(lua_State* L) {
+    const double x = luaL_checknumber(L, 1), y = luaL_checknumber(L, 2), z = luaL_checknumber(L, 3);
+    push_cframe(L, cf_mul3(cf_mul3(cf_rot_y(y), cf_rot_x(x)), cf_rot_z(z)));
+    return 1;
+}
+
 int cf_lookat(lua_State* L) {
     const Vector3 at = check_vector3(L, 1);
     const Vector3 target = check_vector3(L, 2);
@@ -646,6 +673,14 @@ void create_cframe_class(lua_State* L) {
     lua_setfield(L, -2, "lookAlong");
     lua_pushcfunction(L, cf_fromrotvecs, "fromRotationBetweenVectors");
     lua_setfield(L, -2, "fromRotationBetweenVectors");
+    lua_pushcfunction(L, cf_fromeuler_xyz, "fromEulerAnglesXYZ");
+    lua_setfield(L, -2, "fromEulerAnglesXYZ");
+    lua_pushcfunction(L, cf_fromeuler_xyz, "Angles");
+    lua_setfield(L, -2, "Angles");
+    lua_pushcfunction(L, cf_fromeuler_yxz, "fromEulerAnglesYXZ");
+    lua_setfield(L, -2, "fromEulerAnglesYXZ");
+    lua_pushcfunction(L, cf_fromeuler_yxz, "fromOrientation");
+    lua_setfield(L, -2, "fromOrientation");
     push_cframe(L, CFrame{}); // identity
     lua_setfield(L, -2, "identity");
     lua_setglobal(L, "CFrame");

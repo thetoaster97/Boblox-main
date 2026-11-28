@@ -19,6 +19,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <chrono>
 #include <thread>
 
 #include <curl/curl.h>
@@ -156,7 +157,12 @@ bool fetch_once(const std::string& url, const std::string& cookie,
     if (!cookie.empty() && is_roblox_asset_host(url))
         headers = curl_slist_append(
             headers, ("Cookie: " + cookie_header(cookie)).c_str());
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+#ifdef __EMSCRIPTEN__
+    const std::string request_url = url + "#rbxasync";
+#else
+    const std::string& request_url = url;
+#endif
+    curl_easy_setopt(curl, CURLOPT_URL, request_url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
@@ -403,6 +409,29 @@ void GuiRenderer::shutdown() {
 void GuiRenderer::start_asset(const std::string& path) {
     if (!vg_ || pending_.count(path) || images_.count(path))
         return;
+#ifdef __EMSCRIPTEN__
+    static std::unordered_map<std::string, double> retry_at;
+    const double now = std::chrono::duration<double>(
+                           std::chrono::steady_clock::now().time_since_epoch())
+                           .count();
+    const auto due = retry_at.find(path);
+    if (due != retry_at.end() && now < due->second)
+        return;
+    std::vector<unsigned char> bytes;
+    std::string error;
+    const bool ok = fetch_remote(path, cookie_, &bytes, &error);
+    if (!ok && error.find("asset pending") != std::string::npos) {
+        retry_at[path] = now + 0.25;
+        return;
+    }
+    auto request = std::make_shared<AssetRequest>();
+    request->done = true;
+    request->bytes = std::move(bytes);
+    request->error = std::move(error);
+    if (!ok && request->error.empty())
+        request->error = "image fetch failed";
+    pending_[path] = request;
+#else
     auto request = std::make_shared<AssetRequest>();
     pending_[path] = request;
     const std::string cookie = cookie_;
@@ -417,6 +446,7 @@ void GuiRenderer::start_asset(const std::string& path) {
         if (!ok && request->error.empty())
             request->error = "image fetch failed";
     }).detach();
+#endif
 }
 
 void GuiRenderer::pump_assets() {

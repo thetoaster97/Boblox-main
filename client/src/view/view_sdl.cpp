@@ -25,8 +25,6 @@
 #include "instance/host_input.h"
 #include "view/mesh_asset.h"
 #include "view/gui_renderer.h"
-#include "view/core_hud.h"
-#include "view/char_anim.h"
 
 #include <SDL3/SDL.h>
 
@@ -945,7 +943,11 @@ struct Renderer {
     GLuint resolveFbo = 0, resolveTex = 0;
 
     GLuint shadowFbo = 0, shadowTex = 0;
+    #ifdef __EMSCRIPTEN__
+    static constexpr int kShadowSize = 1024;
+#else
     static constexpr int kShadowSize = 2048;
+#endif
     GuiRenderer gui;
 
     std::vector<Instance> batches[kShapeCount];
@@ -959,6 +961,7 @@ struct Renderer {
     GpuAsset* asset_for(const ViewBox& box);
     double assetMsThisFrame = 0.0;
     bool assetPending = false;
+    std::unordered_map<std::string, double> assetRetryAt;
     void drawGui(const std::vector<GuiDrawCommand>& commands);
     bool capture(const std::string& path, std::string* err);
 };
@@ -975,6 +978,19 @@ Renderer::GpuAsset* Renderer::asset_for(const ViewBox& box) {
         assetPending = true;
         return nullptr;
     }
+    const double nowSec = std::chrono::duration<double>(
+                              std::chrono::steady_clock::now().time_since_epoch())
+                              .count();
+    {
+        const auto wait = assetRetryAt.find(key);
+        if (wait != assetRetryAt.end()) {
+            if (nowSec < wait->second) {
+                assetPending = true;
+                return nullptr;
+            }
+            assetRetryAt.erase(wait);
+        }
+    }
     const auto loadStart = std::chrono::steady_clock::now();
     struct LoadTimer {
         double* acc;
@@ -988,10 +1004,34 @@ Renderer::GpuAsset* Renderer::asset_for(const ViewBox& box) {
     std::vector<uint8_t> bytes;
     std::string error;
     if (!fetch_asset(box.mesh_uri, asset_cookie, &bytes, &error)) {
+        if (asset_is_pending(error)) {
+            if (!box.texture_uri.empty()) {
+                std::vector<uint8_t> warm;
+                std::string warm_error;
+                fetch_asset(box.texture_uri, asset_cookie, &warm, &warm_error);
+            }
+            assetRetryAt[key] = nowSec + 0.15;
+            assetPending = true;
+            return nullptr;
+        }
         std::fprintf(stderr, "view: mesh %s: %s\n", box.mesh_uri.c_str(),
                      error.c_str());
         assets.emplace(key, std::move(asset));
         return nullptr;
+    }
+    std::vector<uint8_t> texture_bytes;
+    bool have_texture = false;
+    if (!box.texture_uri.empty()) {
+        if (fetch_asset(box.texture_uri, asset_cookie, &texture_bytes, &error)) {
+            have_texture = true;
+        } else if (asset_is_pending(error)) {
+            assetRetryAt[key] = nowSec + 0.15;
+            assetPending = true;
+            return nullptr;
+        } else {
+            std::fprintf(stderr, "view: texture %s: %s\n",
+                         box.texture_uri.c_str(), error.c_str());
+        }
     }
     MeshAsset mesh;
     if (!parse_mesh(bytes.data(), bytes.size(), &mesh, &error)) {
@@ -1022,14 +1062,8 @@ Renderer::GpuAsset* Renderer::asset_for(const ViewBox& box) {
     data.v = std::move(mesh.vertices);
     data.idx = std::move(mesh.indices);
     asset.mesh = uploadMesh(data, instanceVbo, true);
-    if (!box.texture_uri.empty()) {
-        std::vector<uint8_t> texture_bytes;
-        if (fetch_asset(box.texture_uri, asset_cookie, &texture_bytes, &error))
-            asset.texture = uploadTexture(texture_bytes);
-        else
-            std::fprintf(stderr, "view: texture %s: %s\n",
-                         box.texture_uri.c_str(), error.c_str());
-    }
+    if (have_texture)
+        asset.texture = uploadTexture(texture_bytes);
     asset.valid = asset.mesh.count > 0;
     if (asset.valid && std::getenv("RBX_VIEW_DEBUG"))
         std::fprintf(stderr, "view: mesh loaded %s tris=%u tex=%u\n",
@@ -1151,7 +1185,11 @@ bool Renderer::resize(int w, int h) {
     fbW = w;
     fbH = h;
 
+    #ifdef __EMSCRIPTEN__
+    const GLint samples = 0;
+#else
     const GLint samples = msaa ? 4 : 0;
+#endif
     if (!msFbo) {
         glGenFramebuffers(1, &msFbo);
         glGenRenderbuffers(1, &msColor);
@@ -1329,6 +1367,13 @@ void Renderer::draw(const std::vector<ViewBox>& boxes, const CameraFocus& focus,
         const float dy = float(b.py) - camPos.y;
         const float dz = float(b.pz) - camPos.z;
         const float d2 = dx * dx + dy * dy + dz * dz;
+#ifdef __EMSCRIPTEN__
+        {
+            const float lim = (radius < 3.0f ? 160.0f : radius < 12.0f ? 320.0f : 700.0f) + radius;
+            if (d2 > lim * lim)
+                continue;
+        }
+#endif
         if (b.is_transparent())
             alpha.push_back({&b, d2});
         else
@@ -1386,7 +1431,12 @@ void Renderer::draw(const std::vector<ViewBox>& boxes, const CameraFocus& focus,
 
     // ---- shadow pass ----
     const float shadowRadius = std::clamp(
-        float(focus.radius) * 1.6f + 12.0f, 24.0f, 320.0f);
+        float(focus.radius) * 1.6f + 12.0f, 24.0f,
+#ifdef __EMSCRIPTEN__
+        110.0f);
+#else
+        320.0f);
+#endif
     const V3 shadowCenter = camTarget;
     const V3 lightEye = shadowCenter - lightDir * (shadowRadius * 2.0f);
     const M4 lightView = lookAt(lightEye, shadowCenter, V3{0, 1, 0});
@@ -1758,9 +1808,6 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
         std::vector<ViewBox> boxes = boxFn();
         const auto pf2 = std::chrono::steady_clock::now();
         const CameraFocus focus = focusCamera(boxes);
-        static const bool anim_enabled = std::getenv("RBX_NO_ANIM") == nullptr;
-        if (anim_enabled)
-            animateCharacters(boxes, dt);
         const auto pf3 = std::chrono::steady_clock::now();
         const bool have_world = !boxes.empty();
         ViewCamera viewCam;
@@ -1865,8 +1912,6 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
             const rbx::Instance* gui_root = guiFn();
             rbxclient::setGuiLayoutViewport(winW, winH);
             gui_cmds = collectGui(gui_root, winW, winH, &rbx::gui::view());
-            if (have_world)
-                append_core_hud(&gui_cmds, gui_root, winW, winH);
         }
         r.drawGui(gui_cmds);
         const auto pf5 = std::chrono::steady_clock::now();

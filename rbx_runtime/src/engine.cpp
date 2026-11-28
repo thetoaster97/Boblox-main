@@ -25,9 +25,7 @@
 #include <vector>
 
 // Production bytecode (and our parity with runner.cpp) needs CALLFB on.
-namespace FFlag {
-extern __attribute__((weak)) Luau::FValue<bool> LuauCallFeedback;
-}
+LUAU_FASTFLAG(LuauCallFeedback)
 
 namespace rbxch {
 namespace engine {
@@ -89,6 +87,8 @@ void push_script_env(lua_State* L, rbx::Instance* script) {
     lua_setfield(L, -2, "script");
 }
 
+static char kLoadingMarker;
+
 int m_require(lua_State* L) {
     rbx::Instance* mod = rbx::Instance::check(L, 1);
     if (!mod->is_a("ModuleScript")) {
@@ -116,7 +116,7 @@ int m_require(lua_State* L) {
     lua_rawget(L, -2); // [arg, cache, cached]
     // Nil means "not loaded yet". A `false` marker means the module is on the
     // stack right now: the native reports a cycle instead of recursing.
-    if (lua_isboolean(L, -1) && !lua_toboolean(L, -1)) {
+    if (lua_islightuserdata(L, -1) && lua_touserdata(L, -1) == &kLoadingMarker) {
         luaL_error(L, "cyclic require of module '%s'", mod->name().c_str());
         return 0;
     }
@@ -131,8 +131,8 @@ int m_require(lua_State* L) {
     }
 
     lua_pushlightuserdata(L, mod);
-    lua_pushboolean(L, 0);
-    lua_rawset(L, -3); // cache[module] = false (loading)
+    lua_pushlightuserdata(L, &kLoadingMarker);
+    lua_rawset(L, -3); // cache[module] = loading marker
 
     // Run the module on its own Lua thread with its own environment. Swapping
     // the caller thread's env across load+call made module order observable
@@ -232,8 +232,7 @@ Environment* create(const Options& opts) {
     auto* env = new Environment();
     env->opts = opts;
     env->opts.profile = Profile::Engine; // always the engine surface
-    if (&FFlag::LuauCallFeedback)
-        FFlag::LuauCallFeedback.value = true; // same as runner.cpp (CALLFB)
+    FFlag::LuauCallFeedback.value = true; // same as runner.cpp (CALLFB)
     env->L = luaL_newstate();
     setup_sandbox(env->L, env->opts); // installs libs + all matching modules
     // Materialize the scheduler up front: Luau has no userdata finalizers, so

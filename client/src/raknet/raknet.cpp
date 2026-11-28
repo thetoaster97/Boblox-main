@@ -1845,9 +1845,22 @@ int RaknetClient::pump(int timeout_ms) {
   // deadline math below and would never call recvfrom at all, so a render
   // loop could not keep up with a 1 MB snapshot.
   const bool nonblocking = timeout_ms <= 0;
-  const auto deadline = std::chrono::steady_clock::now() +
+  const auto pump_start = std::chrono::steady_clock::now();
+  const auto deadline = pump_start +
                         std::chrono::milliseconds(nonblocking ? 0 : timeout_ms);
+#ifdef __EMSCRIPTEN__
+  static long long budget_hits = 0, pumped = 0;
+  static auto budget_log = pump_start;
+#endif
   for (;;) {
+#ifdef __EMSCRIPTEN__
+    if (nonblocking && got > 0 && (got & 7) == 0 &&
+        std::chrono::steady_clock::now() - pump_start >
+            std::chrono::milliseconds(14)) {
+      ++budget_hits;
+      break;
+    }
+#endif
     if (!nonblocking) {
       const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
                             deadline - std::chrono::steady_clock::now())
@@ -2099,6 +2112,18 @@ int RaknetClient::pump(int timeout_ms) {
   }
   s.flushNaks();
   s.pumpRtx();
+#ifdef __EMSCRIPTEN__
+  pumped += got;
+  if (nonblocking &&
+      std::chrono::steady_clock::now() - budget_log >= std::chrono::seconds(2)) {
+    std::printf("[perf-net] datagrams=%lld budget_hits=%lld\n", pumped,
+                budget_hits);
+    std::fflush(stdout);
+    pumped = 0;
+    budget_hits = 0;
+    budget_log = std::chrono::steady_clock::now();
+  }
+#endif
   return got;
 }
 

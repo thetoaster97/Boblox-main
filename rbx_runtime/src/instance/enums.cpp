@@ -71,6 +71,19 @@ int enum_eq(lua_State* L) {
 }
 
 void push_enum(lua_State* L, const EnumDef* e) {
+    lua_getfield(L, LUA_REGISTRYINDEX, "rbx_enum_cache");
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, "rbx_enum_cache");
+    }
+    lua_getfield(L, -1, e->name);
+    if (!lua_isnil(L, -1)) {
+        lua_remove(L, -2);
+        return;
+    }
+    lua_pop(L, 1);
     void* p = lua_newuserdata(L, sizeof(e));
     *static_cast<const EnumDef**>(p) = e;
     if (luaL_newmetatable(L, "Enum")) { // first time: fill it
@@ -82,6 +95,9 @@ void push_enum(lua_State* L, const EnumDef* e) {
         lua_setfield(L, -2, "__type");
     }
     lua_setmetatable(L, -2);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, e->name);
+    lua_remove(L, -2);
 }
 
 int root_index(lua_State* L) {
@@ -158,6 +174,20 @@ std::string enum_item_name(const EnumItem& v) {
 }
 
 void push_enumitem(lua_State* L, const EnumItem& v) {
+    const std::string cache_key = v.enum_name + ":" + std::to_string(v.value);
+    lua_getfield(L, LUA_REGISTRYINDEX, "rbx_enumitem_cache");
+    if (lua_isnil(L, -1)) {
+        lua_pop(L, 1);
+        lua_newtable(L);
+        lua_pushvalue(L, -1);
+        lua_setfield(L, LUA_REGISTRYINDEX, "rbx_enumitem_cache");
+    }
+    lua_getfield(L, -1, cache_key.c_str());
+    if (!lua_isnil(L, -1)) {
+        lua_remove(L, -2);
+        return;
+    }
+    lua_pop(L, 1);
     Slab* s = slab(L);
     const auto idx = (uint32_t)s->enum_items.size();
     s->enum_items.push_back(std::make_unique<EnumItem>(v));
@@ -176,6 +206,9 @@ void push_enumitem(lua_State* L, const EnumItem& v) {
         lua_setfield(L, -2, "__type");
     }
     lua_setmetatable(L, -2);
+    lua_pushvalue(L, -1);
+    lua_setfield(L, -3, cache_key.c_str());
+    lua_remove(L, -2);
 }
 
 EnumItem check_enumitem(lua_State* L, int idx) {

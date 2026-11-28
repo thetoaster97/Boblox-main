@@ -25,6 +25,7 @@
 #include "instance/frame_clock.h"
 #include "instance/gui_input.h"
 #include "instance/instance.h"
+#include "instance/core_scripts.h"
 #include "instance/input_object.h"
 #include "instance/remote.h"
 #include "instance/scheduler.h"
@@ -52,6 +53,11 @@
 #include <vector>
 
 namespace rbx {
+
+CoreScriptLoader& core_script_loader() {
+    static CoreScriptLoader loader;
+    return loader;
+}
 
 namespace {
 
@@ -2061,6 +2067,19 @@ int m_animator_load_animation(lua_State* L) {
     return 1;
 }
 
+int m_script_context_add_core_script_local(lua_State* L) {
+    Instance::check(L, 1);
+    const char* name = luaL_checkstring(L, 2);
+    Instance* parent = lua_isnoneornil(L, 3) ? nullptr : Instance::check(L, 3);
+    const CoreScriptLoader& loader = core_script_loader();
+    if (!loader)
+        luaL_error(L, "AddCoreScriptLocal: no CoreScript source is installed");
+    std::string err;
+    if (!loader(L, name, parent, &err))
+        luaL_error(L, "AddCoreScriptLocal(%s): %s", name, err.c_str());
+    return 0;
+}
+
 int m_animation_track_play(lua_State* L) {
     Instance* track = Instance::check(L, 1);
     track->set_internal_prop("IsPlaying", Variant(true));
@@ -2902,9 +2921,26 @@ int translator_translate(lua_State* L) {
 
 int m_localization_get_translator(lua_State* L) {
     Instance::check(L, 1);
-    lua_newtable(L);
-    lua_pushcfunction(L, translator_translate, "Translate");
-    lua_setfield(L, -2, "Translate");
+    std::string locale = "en-us";
+    if (lua_isstring(L, 2))
+        locale = lua_tostring(L, 2);
+    const rbx::ClassInfo* cls = find_class("Translator");
+    if (!cls) {
+        lua_pushnil(L);
+        return 1;
+    }
+    rbx::Ref<Instance> tr = rbx::instantiate(cls);
+    tr->set_internal_prop("LocaleId", Variant(locale));
+    Instance::push(L, tr.get());
+    return 1;
+}
+
+int translator_format_by_key(lua_State* L) {
+    Instance::check(L, 1);
+    if (lua_isstring(L, 2))
+        lua_pushvalue(L, 2);
+    else
+        lua_pushstring(L, "");
     return 1;
 }
 
@@ -4299,6 +4335,8 @@ void register_instance_methods() {
                   m_animator_get_track_by_animation_id);
     attach_method("Humanoid", "GetTrackByAnimationId",
                   m_animator_get_track_by_animation_id);
+    attach_method("ScriptContext", "AddCoreScriptLocal",
+                  m_script_context_add_core_script_local);
     attach_method("AnimationTrack", "Play", m_animation_track_play);
     attach_method("AnimationTrack", "Stop", m_animation_track_stop);
     attach_method("AnimationTrack", "AdjustSpeed",
@@ -4311,6 +4349,13 @@ void register_instance_methods() {
                   m_localization_get_translator);
     attach_method("LocalizationService", "GetTranslatorForPlayerAsync",
                   m_localization_get_translator);
+    attach_method("LocalizationService", "GetTranslatorForLocaleAsync",
+                  m_localization_get_translator);
+    attach_method("LocalizationTable", "GetTranslator",
+                  m_localization_get_translator);
+    attach_method("Translator", "FormatByKey", translator_format_by_key);
+    attach_method("Translator", "Translate", translator_format_by_key);
+    attach_method("Translator", "RobloxOnlyTranslate", translator_format_by_key);
     attach_method("HttpService", "GetAsync", m_httpservice_get_async);
     attach_method("HttpService", "PostAsync", m_httpservice_post_async);
     attach_method("HttpService", "RequestAsync", m_httpservice_request_async);

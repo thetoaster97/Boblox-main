@@ -6,6 +6,8 @@
 
 #include <cmath>
 #include <cstring>
+#include <string>
+#include <cstdlib>
 
 namespace rbx {
 
@@ -71,6 +73,23 @@ int c3_fromrgb(lua_State* L) {
     v.r = luaL_checknumber(L, 1) / 255.0;
     v.g = luaL_checknumber(L, 2) / 255.0;
     v.b = luaL_checknumber(L, 3) / 255.0;
+    push_color3(L, v);
+    return 1;
+}
+
+int c3_fromhex(lua_State* L) {
+    const char* h = luaL_checkstring(L, 1);
+    if (*h == '#') ++h;
+    std::string t(h);
+    if (t.size() == 3) t = std::string{t[0], t[0], t[1], t[1], t[2], t[2]};
+    if (t.size() != 6) luaL_error(L, "Unable to parse hex code string");
+    char* end = nullptr;
+    const long n = strtol(t.c_str(), &end, 16);
+    if (*end) luaL_error(L, "Unable to parse hex code string");
+    Color3 v;
+    v.r = ((n >> 16) & 255) / 255.0;
+    v.g = ((n >> 8) & 255) / 255.0;
+    v.b = (n & 255) / 255.0;
     push_color3(L, v);
     return 1;
 }
@@ -163,6 +182,8 @@ void create_color3_class(lua_State* L) {
     lua_setfield(L, -2, "fromRGB");
     lua_pushcfunction(L, c3_fromhsv, "fromHSV");
     lua_setfield(L, -2, "fromHSV");
+    lua_pushcfunction(L, c3_fromhex, "fromHex");
+    lua_setfield(L, -2, "fromHex");
     lua_setglobal(L, "Color3");
 }
 

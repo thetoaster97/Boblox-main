@@ -37,6 +37,12 @@ int rt_index(lua_State* L) {
 
 int rt_new(lua_State* L) {
     Rect v;
+    if (lua_isuserdata(L, 1)) {
+        v.min = check_vector2(L, 1);
+        v.max = check_vector2(L, 2);
+        push_rect(L, v);
+        return 1;
+    }
     v.min.x = luaL_checknumber(L, 1);
     v.min.y = luaL_checknumber(L, 2);
     v.max.x = luaL_checknumber(L, 3);
