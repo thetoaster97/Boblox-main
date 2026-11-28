@@ -28,7 +28,7 @@ jobs:
       - name: Fetch nlohmann/json header
         run: |
           mkdir -p third_party/json/include/nlohmann
-          curl -sL https://github.com/nlohmann/json/releases/latest/download/json.hpp -o third_party/json/include/nlohmann/json.hpp
+          curl -fSL https://github.com/nlohmann/json/releases/latest/download/json.hpp -o third_party/json/include/nlohmann/json.hpp
 
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@v14
@@ -42,14 +42,14 @@ jobs:
           path: |
             third_party/deps-install
             ${{ env.EMSDK }}/upstream/emscripten/cache
-          key: wasm-deps-v2-${{ runner.os }}
+          key: wasm-deps-v3-${{ runner.os }}
 
-      - name: Build OpenSSL, Zstd & CURL stub for Emscripten
+      - name: Build OpenSSL, Zstd & Headers for Emscripten
         if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           # 1. OpenSSL
           mkdir -p third_party/openssl-wasm && cd third_party/openssl-wasm
-          curl -sL https://www.openssl.org/source/openssl-3.0.15.tar.gz | tar xz --strip-components=1
+          curl -fSL https://www.openssl.org/source/openssl-3.0.15.tar.gz | tar xz --strip-components=1
           ./Configure linux-generic32 no-asm no-threads no-shared no-dso no-engine \
             --prefix="$GITHUB_WORKSPACE/third_party/deps-install" \
             CC=emcc AR=emar RANLIB=emranlib
@@ -59,15 +59,15 @@ jobs:
 
           # 2. Zstd
           mkdir -p third_party/zstd-wasm && cd third_party/zstd-wasm
-          curl -sL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz | tar xz --strip-components=1
+          curl -fSL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz | tar xz --strip-components=1
           make -C lib libzstd.a -j$(nproc) CC=emcc AR=emar
           cp lib/libzstd.a "$GITHUB_WORKSPACE/third_party/deps-install/lib/"
           cp lib/zstd.h "$GITHUB_WORKSPACE/third_party/deps-install/include/"
           cd "$GITHUB_WORKSPACE"
 
-          # 3. Real curl headers + no-op static archive so EVERY CURLOPT_* / CURLINFO_* exists
+          # 3. Real curl headers + no-op static archive
           mkdir -p third_party/curl-src && cd third_party/curl-src
-          curl -sL https://github.com/curl/curl/releases/download/curl-8_11_0/curl-8.11.0.tar.gz | tar xz --strip-components=1
+          curl -fSL https://github.com/curl/curl/releases/download/curl-8_11_0/curl-8.11.0.tar.gz | tar xz --strip-components=1
           mkdir -p "$GITHUB_WORKSPACE/third_party/deps-install/include/curl"
           cp include/curl/*.h "$GITHUB_WORKSPACE/third_party/deps-install/include/curl/"
           cd "$GITHUB_WORKSPACE"
@@ -76,13 +76,13 @@ jobs:
           emcc -Ithird_party/deps-install/include -c third_party/curl_stub.c -o third_party/curl_stub.o
           emar rcs third_party/deps-install/lib/libcurl.a third_party/curl_stub.o
 
+          # 4. Official Khronos GL/glcorearb.h & KHR/khrplatform.h from GitHub
+          mkdir -p third_party/deps-install/include/GL third_party/deps-install/include/KHR
+          curl -fSL https://raw.githubusercontent.com/KhronosGroup/OpenGL-Registry/main/api/GL/glcorearb.h -o third_party/deps-install/include/GL/glcorearb.h
+          curl -fSL https://raw.githubusercontent.com/KhronosGroup/EGL-Registry/main/api/KHR/khrplatform.h -o third_party/deps-install/include/KHR/khrplatform.h
+
       - name: Configure and Build Wasm
         run: |
-          # Provide Khronos GL/glcorearb.h & KHR/khrplatform.h for WebGL/GLES3 headers
-          mkdir -p third_party/deps-install/include/GL third_party/deps-install/include/KHR
-          curl -sL https://registry.khronos.org/OpenGL/api/GL/glcorearb.h -o third_party/deps-install/include/GL/glcorearb.h
-          curl -sL https://registry.khronos.org/EGL/api/KHR/khrplatform.h -o third_party/deps-install/include/KHR/khrplatform.h
-
           mkdir build-web && cd build-web
           emcmake cmake .. \
             -DCMAKE_BUILD_TYPE=Release \
