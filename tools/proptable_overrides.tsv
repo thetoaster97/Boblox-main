@@ -1,0 +1,20 @@
+# proptable_overrides.tsv — wire-shape overrides for 0x03 property updates.
+#
+# Format (name-keyed; tools/gen_proptable.py resolves the frozen id by
+# (class, member) so a schema insertion can never mis-apply an entry):
+#   <class> <member> <wire_tag> <prefix> [fixed_len] [alt_len]
+#
+# Status: EMPTY BY DESIGN as of 2026-11-06.
+#
+# The previous table (kept as tools/proptable_overrides_legacy.tsv) was
+# solved with a 0x03 reader that did not consume the value-format byte
+# between the u16 property id and the value.  Every live 0x03 item
+# therefore under-read by one byte, so the solver was fitting tag/length
+# guesses to misaligned bytes: it "proved" e.g. Humanoid.MoveDirectionInternal
+# as tag 65 when the schema itself says 22 and the native reader consumes a
+# 1-byte format plus a 12-byte Vector3.
+#
+# With the format byte parsed (see PropTriple::vfmt), the schema's own tags
+# are authoritative and the legacy entries are actively harmful: on the
+# 142823291 capture they cost 67 exact-closes (1471 -> 1404).  Re-solve with
+# tools/solve_proptags (now format-aware) and add only winners here.

@@ -1,0 +1,83 @@
+# === build outputs =========================================================
+# top-level superbuild presets (see CMakePresets.json)
+/build/
+/build-debug/
+/build-asan/
+/build-tools/
+client/build/
+rbx_runtime/build/
+rbx_runtime/build-*/
+# ctest scratch (Testing/Temporary/LastTest.log) when run from a repo root
+/Testing/
+
+# agent/IDE session attachments — never project inputs
+/.cloud-attachments/
+
+# === python bytecode =======================================================
+__pycache__/
+*.py[cod]
+
+# === chrome extension generated cache ======================================
+_metadata/
+
+# === run/ : capture & log workspace (local only) ===========================
+# Everything in run/ is ignored by default; small fixtures required by the
+# test suites and parity harnesses are re-included below.
+run/*
+!run/comb_1/
+!run/comb_2/
+!run/comb_3/
+!run/full/
+!run/rounds/
+!run/cpp_tx/
+!run/cpp_msgs/
+!run/join_full.json
+!run/join_1818.json
+!run/join_cpp1.json
+!run/join_cpp2.json
+!run/native_clienthello_tx001.bin
+!run/quicdump_settings/
+# native RUPP datagram golden used by tests/unit/unit_rupp.cpp (the rest of
+# run/quicdump/ stays ignored — canonical unignore-one-file chain)
+!run/quicdump/
+run/quicdump/*
+!run/quicdump/udp/
+run/quicdump/udp/*
+!run/quicdump/udp/rupp_tx001.bin
+!run/oracle_challenge.bin
+!run/fresh_90.bin
+!run/fresh_92.bin
+!run/fresh_9b.bin
+!run/fresh_a7.bin
+# JoinDataItemV2 inner snapshot for the replication decoder (352276B,
+# see tools/repl_survey.py; parent capture run/repl_1818.bin stays local)
+!run/join97_1818.raw
+# Native cross-validation corpus (live gdb capture, Crossroads 1818):
+# same 0x97 byte-identical to ours, 0x81 peer-init, 0x83 samples incl.
+# the 0x06 inner type our capture lacks
+!run/repl_native97.bin
+!run/repl_native81.bin
+!run/repl_native83.bin
+!run/repl_native83_06.bin
+# live-acceptance evidence logs cited by FINDINGS.md
+!run/live_cpp*.log
+
+# === secrets : NEVER commit session cookies ================================
+run/cookie*.txt
+run/mocktail_cookie*
+
+# === editor / OS noise =====================================================
+*.swp
+.DS_Store
+
+# === fuzz/ : build outputs, assembled corpus, crash artifacts (Phase K) ====
+# (corpora are re-derived from tracked fixtures by tools/fuzz_all.sh)
+/build-fuzz/
+fuzz/corpus/
+fuzz/artifacts/
+
+# === local probe binaries (built from the .c next to them) ==================
+/tools/kdf_probe.so
+/tools/native_probe.so
+/tools/nat_decode
+tools/ida_addrs.txt
