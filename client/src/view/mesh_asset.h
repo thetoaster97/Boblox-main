@@ -51,4 +51,8 @@ bool load_mesh_file(const std::string& path, MeshAsset* out,
 bool fetch_asset(const std::string& uri, const std::string& cookie,
                  std::vector<uint8_t>* bytes, std::string* error = nullptr);
 
+inline bool asset_is_pending(const std::string& error) {
+    return error.find("asset pending") != std::string::npos;
+}
+
 } // namespace rbxclient
