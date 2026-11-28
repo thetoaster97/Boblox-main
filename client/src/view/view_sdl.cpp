@@ -44,6 +44,18 @@
 
 #include "stb_image.h"
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+EM_ASYNC_JS(void, rbx_wasm_present_frame, (), {
+    await new Promise((resolve) => {
+        let done = false;
+        const fin = () => { if (!done) { done = true; resolve(); } };
+        requestAnimationFrame(fin);
+        setTimeout(fin, 50);  // background tabs pause rAF; never stall networking
+    });
+});
+#endif
+
 namespace rbxclient {
 
 namespace {
@@ -899,7 +911,13 @@ struct Renderer {
     SDL_Window* window = nullptr;
     SDL_GLContext gl = nullptr;
     int fbW = 0, fbH = 0;
+#ifdef __EMSCRIPTEN__
+    // 4x MSAA at full canvas resolution is the biggest GPU cost in the
+    // browser and the render target is resolved by a blit anyway.
+    bool msaa = false;
+#else
     bool msaa = true;
+#endif
 
     GLuint sceneProg = 0, shadowProg = 0, skyProg = 0;
     GLint uViewProj = -1, uLightVP = -1, uViewPos = -1, uLightDir = -1,
@@ -1009,8 +1027,10 @@ bool Renderer::init(int width, int height, std::string* err,
                         SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+#ifndef __EMSCRIPTEN__
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1);
     SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 4);
+#endif
 
     window = SDL_CreateWindow("Boblox", width, height,
                               SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE);
@@ -1073,18 +1093,25 @@ bool Renderer::init(int width, int height, std::string* err,
     glGenTextures(1, &shadowTex);
     glBindTexture(GL_TEXTURE_2D, shadowTex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, kShadowSize,
-                 kShadowSize, 0, GL_DEPTH_COMPONENT, GL_FLOAT, nullptr);
+                 kShadowSize, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_INT, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+#ifdef __EMSCRIPTEN__
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+#else
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
     const float border[4] = {1, 1, 1, 1};
     glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR, border);
+#endif
     glGenFramebuffers(1, &shadowFbo);
     glBindFramebuffer(GL_FRAMEBUFFER, shadowFbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D,
                            shadowTex, 0);
+#ifndef __EMSCRIPTEN__
     glDrawBuffer(GL_NONE);
+#endif
     glReadBuffer(GL_NONE);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
         if (err)
@@ -1606,9 +1633,13 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_EVENT_QUIT)
                 running = false;
+#ifndef __EMSCRIPTEN__
+            // In the browser Esc belongs to the game (Roblox menu); closing
+            // the tab is how you leave.
             else if (ev.type == SDL_EVENT_KEY_DOWN &&
                      ev.key.key == SDLK_ESCAPE)
                 running = false;
+#endif
             else if (ev.type == SDL_EVENT_KEY_DOWN ||
                      ev.type == SDL_EVENT_KEY_UP) {
                 const int key = roblox_keycode(ev.key.key);
@@ -1842,6 +1873,13 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
                           GL_COLOR_BUFFER_BIT, GL_NEAREST);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         SDL_GL_SwapWindow(r.window);
+#ifdef __EMSCRIPTEN__
+        // Hand control back to the browser once per frame so it can present
+        // the canvas, deliver WebSocket packets and input events.  Without
+        // this the Asyncify main loop starves the event loop and the world
+        // appears to update in bursts.
+        rbx_wasm_present_frame();
+#endif
     }
 
     SDL_DestroyCursor(cursor_arrow);

@@ -18,10 +18,17 @@ if(EMSCRIPTEN)
         "-sASYNCIFY=1"
         "-sALLOW_MEMORY_GROWTH=1"
         "-sFORCE_FILESYSTEM=1"
+        "-sSTACK_SIZE=8388608"
+        "-sASYNCIFY_STACK_SIZE=4194304"
+        "-sINITIAL_MEMORY=268435456"
         "-sERROR_ON_UNDEFINED_SYMBOLS=0"
     )
     # Create dummy/port targets so find_package(CURL/SDL3/OpenGL/ZLIB) succeed cleanly
-    add_library(CURL::libcurl INTERFACE IMPORTED)
+    if(NOT TARGET CURL::libcurl)
+        add_library(CURL::libcurl INTERFACE IMPORTED)
+    endif()
+    set_target_properties(CURL::libcurl PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/wasm/curl")
     add_library(SDL3::SDL3 INTERFACE IMPORTED)
     add_library(OpenGL::GL INTERFACE IMPORTED)
     add_library(ZLIB::ZLIB INTERFACE IMPORTED)

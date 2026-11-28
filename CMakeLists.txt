@@ -34,6 +34,14 @@ set(JPH_USE_CPU_COMPUTE OFF CACHE BOOL "" FORCE)
 set(ENABLE_INSTALL OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/jolt/Build ${CMAKE_BINARY_DIR}/jolt)
 
+# Browser build: libcurl is replaced by a header-only shim that tunnels every
+# request through the local bridge (see client/wasm/curl/curl/curl.h).
+if(EMSCRIPTEN)
+    add_library(CURL::libcurl INTERFACE IMPORTED GLOBAL)
+    set_target_properties(CURL::libcurl PROPERTIES
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/client/wasm/curl")
+endif()
+
 add_subdirectory(rbx_runtime)
 add_subdirectory(client)
 

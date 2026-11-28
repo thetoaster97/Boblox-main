@@ -130,7 +130,9 @@ target_include_directories(challenge_core PRIVATE
     "${NLOHMANN_JSON_INCLUDE_DIR}"
 )
 # HttpService uses the same libcurl dependency as the client join path.
-find_package(CURL REQUIRED)
+if(NOT TARGET CURL::libcurl)
+    find_package(CURL REQUIRED)
+endif()
 
 # Linking the Luau CMake targets carries their include dirs and compile flags.
 target_link_libraries(challenge_core PUBLIC
