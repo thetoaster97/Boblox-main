@@ -4,6 +4,7 @@
 // parent WEAKLY), so no cycles; Lua userdata hold strong refs. Single-
 // threaded like the rest of the runtime — no atomics.
 #pragma once
+#include <cstddef>
 
 #include <utility>
 
