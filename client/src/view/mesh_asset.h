@@ -32,6 +32,13 @@ struct MeshAsset {
 bool parse_mesh(const uint8_t* data, size_t size, MeshAsset* out,
                 std::string* error = nullptr);
 
+void mesh_geometry_store(const std::string& uri,
+                         const std::vector<float>& vertices8,
+                         const std::vector<uint32_t>& indices);
+bool mesh_geometry_lookup(const std::string& uri,
+                          std::vector<float>* positions,
+                          std::vector<uint32_t>* indices);
+
 // Load a local mesh path (including a resolved rbxasset:// path).
 bool load_mesh_file(const std::string& path, MeshAsset* out,
                     std::string* error = nullptr);

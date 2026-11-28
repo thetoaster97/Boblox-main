@@ -2179,7 +2179,23 @@ struct LiveRuntime::Impl {
         if (!(dt > 0.0))
             dt = 0.0;
         dt = std::min(dt, 0.25);
+        const auto st0 = std::chrono::steady_clock::now();
         rbxch::engine::step(*env, dt);
+        {
+            static double acc = 0.0;
+            static int n = 0;
+            static auto last = st0;
+            const auto st1 = std::chrono::steady_clock::now();
+            acc += std::chrono::duration<double, std::milli>(st1 - st0).count();
+            ++n;
+            if (st1 - last >= std::chrono::seconds(2)) {
+                std::printf("[perf-live] engine_step=%.1f\n", acc / n);
+                std::fflush(stdout);
+                acc = 0.0;
+                n = 0;
+                last = st1;
+            }
+        }
     }
 };
 

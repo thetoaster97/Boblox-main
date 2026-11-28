@@ -159,10 +159,10 @@ void LocalPlayer::tick(double dt, rbx::Instance* workspace,
         return;
 
     read_input(dt);
-    // Replication streams bodies and property changes continuously.  A 30 Hz
+    // Replication streams bodies and property changes continuously.  A 20 Hz
     // reconciliation keeps collisions current without rebuilding the world.
     refresh_accum_ += dt;
-    if (refresh_accum_ >= 1.0 / 30.0) {
+    if (refresh_accum_ >= 1.0 / 20.0) {
         refresh_accum_ = 0.0;
         rebuild_world(workspace, character);
     }

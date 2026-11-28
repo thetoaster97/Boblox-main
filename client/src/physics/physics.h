@@ -31,6 +31,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <memory>
 #include <vector>
 
@@ -83,6 +85,11 @@ struct WorldStats {
     std::size_t dynamic_bodies = 0;
     std::size_t steps = 0;
 };
+
+using MeshProvider = std::function<bool(const std::string& uri,
+                                        std::vector<float>* positions,
+                                        std::vector<uint32_t>* indices)>;
+void set_mesh_provider(MeshProvider provider);
 
 class World {
   public:

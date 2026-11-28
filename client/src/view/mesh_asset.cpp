@@ -1,3 +1,4 @@
+#include <unordered_map>
 #include "view/mesh_asset.h"
 
 #include "common/asset_path.h"
@@ -483,6 +484,42 @@ bool fetch_asset(const std::string& uri, const std::string& cookie,
     }
     fail(error, "asset: redirect chain was too long");
     return false;
+}
+
+namespace {
+struct StoredGeometry {
+    std::vector<float> positions;
+    std::vector<uint32_t> indices;
+};
+std::unordered_map<std::string, StoredGeometry>& geometry_store() {
+    static std::unordered_map<std::string, StoredGeometry> store;
+    return store;
+}
+} // namespace
+
+void mesh_geometry_store(const std::string& uri,
+                         const std::vector<float>& vertices8,
+                         const std::vector<uint32_t>& indices) {
+    StoredGeometry g;
+    g.positions.reserve(vertices8.size() / 8 * 3);
+    for (size_t i = 0; i + 7 < vertices8.size(); i += 8) {
+        g.positions.push_back(vertices8[i]);
+        g.positions.push_back(vertices8[i + 1]);
+        g.positions.push_back(vertices8[i + 2]);
+    }
+    g.indices = indices;
+    geometry_store()[uri] = std::move(g);
+}
+
+bool mesh_geometry_lookup(const std::string& uri,
+                          std::vector<float>* positions,
+                          std::vector<uint32_t>* indices) {
+    const auto it = geometry_store().find(uri);
+    if (it == geometry_store().end())
+        return false;
+    *positions = it->second.positions;
+    *indices = it->second.indices;
+    return true;
 }
 
 } // namespace rbxclient

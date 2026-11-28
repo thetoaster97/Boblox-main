@@ -24,6 +24,8 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/Constraints/HingeConstraint.h>
@@ -269,16 +271,50 @@ std::uint64_t network_owner(const Instance* part) {
     return 0;
 }
 
-bool part_in_character(const Instance* part) {
+bool part_in_character(const Instance* part,
+                       std::unordered_map<const Instance*, bool>* cache = nullptr) {
     const Instance* node = part;
+    std::vector<const Instance*> visited;
+    bool result = false;
     for (int depth = 0; node && depth < 12; ++depth, node = node->parent()) {
+        if (cache) {
+            const auto hit = cache->find(node);
+            if (hit != cache->end()) {
+                result = hit->second;
+                node = nullptr;
+                break;
+            }
+        }
+        visited.push_back(node);
         if (node->is_a("Model") &&
-            node->find_first_child_of_class("Humanoid"))
-            return true;
+            node->find_first_child_of_class("Humanoid")) {
+            result = true;
+            break;
+        }
         if (node->is_a("DataModel") || node->is_a("Workspace"))
             break;
     }
-    return false;
+    if (cache) {
+        if (!result) {
+            for (const Instance* n : visited)
+                (*cache)[n] = false;
+        } else {
+            for (const Instance* n : visited)
+                (*cache)[n] = true;
+        }
+    }
+    return result;
+}
+
+bool is_base_part_cached(const Instance* inst) {
+    static std::unordered_map<const void*, bool> cache;
+    const void* key = static_cast<const void*>(inst->class_info());
+    const auto it = cache.find(key);
+    if (it != cache.end())
+        return it->second;
+    const bool v = inst->is_a("BasePart");
+    cache.emplace(key, v);
+    return v;
 }
 
 double shape_volume(const Vector3& size, int kind) {
@@ -395,6 +431,106 @@ JPH::Ref<JPH::Shape> make_shape(const Vector3& size, int kind) {
         break;
     }
     return new JPH::BoxShape(JPH::Vec3(hx, hy, hz));
+}
+
+MeshProvider g_mesh_provider;
+std::unordered_map<std::string, JPH::Ref<JPH::Shape>> g_mesh_shapes;
+std::unordered_set<std::string> g_mesh_failed;
+int g_mesh_builds_left = 0;
+
+std::string mesh_part_uri(const Instance* part) {
+    for (const char* name : {"MeshId", "MeshContent"}) {
+        Variant value;
+        if (!part->get_prop(name, value))
+            continue;
+        if (const auto* text = std::get_if<std::string>(&value)) {
+            if (!text->empty())
+                return *text;
+        }
+        if (const auto* content = std::get_if<Content>(&value)) {
+            if (!content->uri.empty())
+                return content->uri;
+        }
+    }
+    return {};
+}
+
+bool is_mesh_part_cached(const Instance* inst) {
+    static std::unordered_map<const void*, bool> cache;
+    const void* key = static_cast<const void*>(inst->class_info());
+    const auto it = cache.find(key);
+    if (it != cache.end())
+        return it->second;
+    const bool v = inst->is_a("MeshPart");
+    cache.emplace(key, v);
+    return v;
+}
+
+JPH::Ref<JPH::Shape> mesh_unit_shape(const std::string& uri, bool* pending) {
+    *pending = false;
+    const auto found = g_mesh_shapes.find(uri);
+    if (found != g_mesh_shapes.end())
+        return found->second;
+    if (g_mesh_failed.count(uri))
+        return nullptr;
+    if (!g_mesh_provider || g_mesh_builds_left <= 0) {
+        *pending = true;
+        return nullptr;
+    }
+    std::vector<float> positions;
+    std::vector<std::uint32_t> indices;
+    if (!g_mesh_provider(uri, &positions, &indices)) {
+        *pending = true;
+        return nullptr;
+    }
+    --g_mesh_builds_left;
+    const size_t vertex_count = positions.size() / 3;
+    const size_t tri_count = indices.size() / 3;
+    if (vertex_count < 3 || tri_count == 0 || tri_count > 30000) {
+        g_mesh_failed.insert(uri);
+        return nullptr;
+    }
+    float lo[3] = {positions[0], positions[1], positions[2]};
+    float hi[3] = {positions[0], positions[1], positions[2]};
+    for (size_t i = 0; i < vertex_count; ++i)
+        for (int c = 0; c < 3; ++c) {
+            lo[c] = std::min(lo[c], positions[i * 3 + c]);
+            hi[c] = std::max(hi[c], positions[i * 3 + c]);
+        }
+    float center[3], extent[3];
+    for (int c = 0; c < 3; ++c) {
+        center[c] = (lo[c] + hi[c]) * 0.5f;
+        extent[c] = std::max(hi[c] - lo[c], 1e-6f);
+    }
+    JPH::VertexList vertices;
+    vertices.reserve(vertex_count);
+    for (size_t i = 0; i < vertex_count; ++i)
+        vertices.push_back(JPH::Float3(
+            (positions[i * 3] - center[0]) / extent[0],
+            (positions[i * 3 + 1] - center[1]) / extent[1],
+            (positions[i * 3 + 2] - center[2]) / extent[2]));
+    JPH::IndexedTriangleList triangles;
+    triangles.reserve(tri_count);
+    for (size_t t = 0; t < tri_count; ++t) {
+        const std::uint32_t a = indices[t * 3];
+        const std::uint32_t b = indices[t * 3 + 1];
+        const std::uint32_t c = indices[t * 3 + 2];
+        if (a >= vertex_count || b >= vertex_count || c >= vertex_count)
+            continue;
+        triangles.push_back(JPH::IndexedTriangle(a, b, c));
+    }
+    if (triangles.empty()) {
+        g_mesh_failed.insert(uri);
+        return nullptr;
+    }
+    JPH::MeshShapeSettings settings(vertices, triangles);
+    const JPH::ShapeSettings::ShapeResult result = settings.Create();
+    if (!result.IsValid()) {
+        g_mesh_failed.insert(uri);
+        return nullptr;
+    }
+    g_mesh_shapes.emplace(uri, result.Get());
+    return result.Get();
 }
 
 class IgnoreBodiesFilter final : public JPH::BodyFilter {
@@ -517,6 +653,9 @@ struct World::Impl {
         std::uint64_t owner = 0;
         Vector3 size;
         CFrame frame;
+        std::string mesh_uri;
+        bool mesh_pending = false;
+        bool mesh_used = false;
     };
 
     // A legacy Motor is a hinge with a velocity target.  Motor6D inherits
@@ -856,6 +995,10 @@ void World::rebuild(Instance* workspace, bool simulate_unanchored,
     sync(workspace, ignore_root);
 }
 
+void set_mesh_provider(MeshProvider provider) {
+    g_mesh_provider = std::move(provider);
+}
+
 void World::sync(Instance* workspace, const Instance* ignore_root) {
     if (!workspace) {
         clear();
@@ -863,6 +1006,8 @@ void World::sync(Instance* workspace, const Instance* ignore_root) {
     }
 
     std::unordered_set<Instance*> seen;
+    std::unordered_map<const Instance*, bool> char_cache;
+    g_mesh_builds_left = 1;
     std::vector<Instance*> stack;
     for (const auto& child : workspace->children())
         stack.push_back(child.get());
@@ -873,7 +1018,7 @@ void World::sync(Instance* workspace, const Instance* ignore_root) {
             continue;
         if (ignore_root && inst == ignore_root)
             continue;
-        if (!inst->is_a("BasePart")) {
+        if (!is_base_part_cached(inst)) {
             for (const auto& child : inst->children())
                 stack.push_back(child.get());
             continue;
@@ -883,7 +1028,7 @@ void World::sync(Instance* workspace, const Instance* ignore_root) {
         seen.insert(part);
         const bool can_collide = get_bool(part, "CanCollide", true);
         const bool anchored = get_bool(part, "Anchored", false);
-        const bool avatar = part_in_character(part);
+        const bool avatar = part_in_character(part, &char_cache);
         const std::uint64_t owner = network_owner(part);
         BodyMode mode = BodyMode::Kinematic;
         if (anchored)
@@ -909,17 +1054,29 @@ void World::sync(Instance* workspace, const Instance* ignore_root) {
             continue;
         }
         const int shape_kind = part_shape(part);
+        std::string mesh_uri;
+        if (mode == BodyMode::Static && g_mesh_provider &&
+            is_mesh_part_cached(part))
+            mesh_uri = mesh_part_uri(part);
 
         auto it = impl_->bodies.find(part);
         if (it != impl_->bodies.end()) {
             Impl::BodyRecord& rec = it->second;
+            if (rec.mesh_pending && !mesh_uri.empty()) {
+                bool still_pending = false;
+                mesh_unit_shape(mesh_uri, &still_pending);
+            }
             const bool rebuilt = rec.mode != mode || rec.size.x != size.x ||
                                  rec.size.y != size.y ||
                                  rec.size.z != size.z ||
                                  rec.shape != shape_kind ||
                                  rec.anchored != anchored ||
                                  rec.can_collide != can_collide ||
-                                 rec.owner != owner || rec.avatar != avatar;
+                                 rec.owner != owner || rec.avatar != avatar ||
+                                 rec.mesh_uri != mesh_uri ||
+                                 (rec.mesh_pending &&
+                                  (g_mesh_shapes.count(mesh_uri) ||
+                                   g_mesh_failed.count(mesh_uri)));
             if (rebuilt) {
                 impl_->remove_body(it);
             } else {
@@ -951,7 +1108,21 @@ void World::sync(Instance* workspace, const Instance* ignore_root) {
             get_frame(part, &frame);
         }
 
-        JPH::Ref<JPH::Shape> shape = make_shape(size, shape_kind);
+        JPH::Ref<JPH::Shape> shape;
+        bool mesh_pending = false;
+        bool mesh_used = false;
+        if (!mesh_uri.empty()) {
+            JPH::Ref<JPH::Shape> unit = mesh_unit_shape(mesh_uri, &mesh_pending);
+            if (unit) {
+                shape = new JPH::ScaledShape(
+                    unit, JPH::Vec3(float(std::max(0.01, size.x)),
+                                    float(std::max(0.01, size.y)),
+                                    float(std::max(0.01, size.z))));
+                mesh_used = true;
+            }
+        }
+        if (!shape)
+            shape = make_shape(size, shape_kind);
         JPH::BodyCreationSettings settings(
             shape, JPH::RVec3(frame.x, frame.y, frame.z),
             quat_from_cframe(frame),
@@ -994,6 +1165,9 @@ void World::sync(Instance* workspace, const Instance* ignore_root) {
         rec.anchored = anchored;
         rec.can_collide = can_collide;
         rec.shape = shape_kind;
+        rec.mesh_uri = mesh_uri;
+        rec.mesh_pending = mesh_pending;
+        rec.mesh_used = mesh_used;
         rec.owner = owner;
         rec.size = size;
         rec.frame = frame;

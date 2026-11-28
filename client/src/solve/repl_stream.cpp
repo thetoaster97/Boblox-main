@@ -2,6 +2,7 @@
 //
 // Pure-function parsers, no I/O, no state (fuzz-friendly). Split verbatim
 // from replicate.cpp (recv v4); no behavior change.
+#include <cstdio>
 #include "solve/replicate.h"
 
 #include "solve/client_events.h"
@@ -2387,6 +2388,7 @@ static bool walkChainItems(const uint8_t* body, size_t len, size_t start,
         // A following 0x02 is another spawn, not a bulk; its bytes can
         // coincidentally satisfy the bulk key/marker test (live case at
         // offset 558), so never attempt a bulk over a known spawn type.
+        bool script_bulk_found = false;
         if (type == 0x02 && !spawn_inline_bulk && i < len &&
             body[i] != 0x00 && body[i] != 0x02 &&
             spawn_cls < schema.classes.size()) {
@@ -2412,8 +2414,41 @@ static bool walkChainItems(const uint8_t* body, size_t len, size_t start,
                         out.spans.push_back({i, i + bulk_used, 0x78});
                         out.items.push_back(std::move(b));
                         i += bulk_used;
+                        script_bulk_found = true;
                     }
                 }
+            }
+        }
+        if (type == 0x02 && spawn_cls < schema.classes.size() &&
+            !spawn_source.empty()) {
+            const std::string& cn2 = schema.classes[spawn_cls].name;
+            if (cn2 == "LocalScript" || cn2 == "ModuleScript" ||
+                cn2 == "Script") {
+                static int s_total = 0, s_bulk = 0, s_logged = 0;
+                ++s_total;
+                if (spawn_inline_bulk || script_bulk_found)
+                    ++s_bulk;
+                else if (s_logged < 12) {
+                    ++s_logged;
+                    std::string hx;
+                    static const char* k = "0123456789abcdef";
+                    for (size_t q = 0; q < 16; ++q) {
+                        hx.push_back(k[spawn_source[q] >> 4]);
+                        hx.push_back(k[spawn_source[q] & 15]);
+                    }
+                    std::string nx;
+                    for (size_t q = 0; q < 40 && i + q < len; ++q) {
+                        nx.push_back(k[body[i + q] >> 4]);
+                        nx.push_back(k[body[i + q] & 15]);
+                    }
+                    std::fprintf(stderr,
+                                 "[scriptdiag] %s src=%s nobulk next(%zu left)=%s\n",
+                                 cn2.c_str(), hx.c_str(), len - i, nx.c_str());
+                }
+                if (s_total % 25 == 0)
+                    std::fprintf(stderr,
+                                 "[scriptdiag] script spawns=%d with_bulk=%d\n",
+                                 s_total, s_bulk);
             }
         }
     }

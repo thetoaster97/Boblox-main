@@ -1,4 +1,5 @@
 // camera_controller.cpp — see camera_controller.h.
+#include <cstdlib>
 #include "camera/camera_controller.h"
 
 #include <algorithm>
@@ -41,8 +42,10 @@ void CameraController::add_mouse_delta(double dx, double dy) {
     // native does not do.
     (void)viewport_width_;
     (void)viewport_height_;
-    yaw_ += dx * kYawPerPixel;
-    pitch_ = std::clamp(pitch_ - dy * kPitchPerPixel, -kMaxPitch, kMaxPitch);
+    static const double sx = std::getenv("RBX_INVERT_X") ? -1.0 : 1.0;
+    static const double sy = std::getenv("RBX_INVERT_Y") ? -1.0 : 1.0;
+    yaw_ -= sx * dx * kYawPerPixel;
+    pitch_ = std::clamp(pitch_ - sy * dy * kPitchPerPixel, -kMaxPitch, kMaxPitch);
     while (yaw_ > kPi)
         yaw_ -= 2.0 * kPi;
     while (yaw_ < -kPi)

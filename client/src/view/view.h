@@ -31,6 +31,7 @@ struct ViewBox {
     int shape = 1;             // Enum.PartType: Ball=0, Block=1, Cylinder=2, Wedge=3, CornerWedge=4
     int material = 256;        // Enum.Material (Plastic)
     bool local_avatar = false; // descendant of the local Player's Character
+    const void* character = nullptr;
     std::string name;
 
     // MeshPart/FileMesh geometry.  `mesh_mode` 1 fits the native mesh into

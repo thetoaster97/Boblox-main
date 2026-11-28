@@ -226,6 +226,7 @@ std::vector<ViewBox> collectBoxes(const rbx::Instance* root) {
     if (!root)
         return out;
     static size_t last_count = 0;
+    std::unordered_map<const rbx::Instance*, bool> char_models;
     out.reserve(last_count + 64);
     const rbx::Instance* local_character = findLocalCharacter(root);
     // Iterative DFS (worlds are thousands deep via services; no recursion).
@@ -315,6 +316,19 @@ std::vector<ViewBox> collectBoxes(const rbx::Instance* root) {
         b.local_avatar = local_character &&
                          isDescendantOf(cur, local_character);
         b.name = cur->name();
+        if (const rbx::Instance* par = cur->parent()) {
+            bool is_char = false;
+            const auto found = char_models.find(par);
+            if (found != char_models.end()) {
+                is_char = found->second;
+            } else {
+                is_char = par->is_a("Model") &&
+                          par->find_first_child_of_class("Humanoid") != nullptr;
+                char_models.emplace(par, is_char);
+            }
+            if (is_char)
+                b.character = par;
+        }
         out.push_back(std::move(b));
     }
     last_count = out.size();

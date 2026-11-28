@@ -25,6 +25,8 @@
 #include "instance/host_input.h"
 #include "view/mesh_asset.h"
 #include "view/gui_renderer.h"
+#include "view/core_hud.h"
+#include "view/char_anim.h"
 
 #include <SDL3/SDL.h>
 
@@ -955,6 +957,8 @@ struct Renderer {
     void draw(const std::vector<ViewBox>& boxes, const CameraFocus& focus,
               V3 camPos, V3 camTarget, bool haveWorld, float fovY);
     GpuAsset* asset_for(const ViewBox& box);
+    double assetMsThisFrame = 0.0;
+    bool assetPending = false;
     void drawGui(const std::vector<GuiDrawCommand>& commands);
     bool capture(const std::string& path, std::string* err);
 };
@@ -967,6 +971,19 @@ Renderer::GpuAsset* Renderer::asset_for(const ViewBox& box) {
     if (found != assets.end())
         return found->second.valid ? &found->second : nullptr;
 
+    if (assetMsThisFrame > 6.0) {
+        assetPending = true;
+        return nullptr;
+    }
+    const auto loadStart = std::chrono::steady_clock::now();
+    struct LoadTimer {
+        double* acc;
+        std::chrono::steady_clock::time_point t0;
+        ~LoadTimer() {
+            *acc += std::chrono::duration<double, std::milli>(
+                        std::chrono::steady_clock::now() - t0).count();
+        }
+    } loadTimer{&assetMsThisFrame, loadStart};
     GpuAsset asset;
     std::vector<uint8_t> bytes;
     std::string error;
@@ -983,6 +1000,8 @@ Renderer::GpuAsset* Renderer::asset_for(const ViewBox& box) {
         assets.emplace(key, std::move(asset));
         return nullptr;
     }
+    if (box.mesh_mode == 1)
+        mesh_geometry_store(box.mesh_uri, mesh.vertices, mesh.indices);
     if (box.mesh_mode == 1) {
         // MeshPart: Size is the authoritative bounding box, so normalise the
         // file to a unit cube before the instance matrix applies Size.
@@ -1236,6 +1255,7 @@ void Renderer::shutdown() {
 
 void Renderer::draw(const std::vector<ViewBox>& boxes, const CameraFocus& focus,
                     V3 camPos, V3 camTarget, bool haveWorld, float fovY) {
+    assetMsThisFrame = 0.0;
     // ---- camera matrices ----
     const float aspect = float(fbW) / float(std::max(fbH, 1));
     const M4 view = lookAt(camPos, camTarget, V3{0, 1, 0});
@@ -1327,9 +1347,10 @@ void Renderer::draw(const std::vector<ViewBox>& boxes, const CameraFocus& focus,
     std::map<std::string, GpuAsset*> meshAssets;
 
     auto addMesh = [&](const Item& it, bool transparent) -> bool {
+        assetPending = false;
         GpuAsset* asset = asset_for(*it.b);
         if (!asset)
-            return false;
+            return assetPending;
         const std::string key = meshKey(*it.b);
         meshAssets[key] = asset;
         Instance in = makeInstance(*it.b);
@@ -1734,9 +1755,12 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
             break;
         const auto pf1 = std::chrono::steady_clock::now();
 
-        const std::vector<ViewBox> boxes = boxFn();
+        std::vector<ViewBox> boxes = boxFn();
         const auto pf2 = std::chrono::steady_clock::now();
         const CameraFocus focus = focusCamera(boxes);
+        static const bool anim_enabled = std::getenv("RBX_NO_ANIM") == nullptr;
+        if (anim_enabled)
+            animateCharacters(boxes, dt);
         const auto pf3 = std::chrono::steady_clock::now();
         const bool have_world = !boxes.empty();
         ViewCamera viewCam;
@@ -1841,6 +1865,8 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
             const rbx::Instance* gui_root = guiFn();
             rbxclient::setGuiLayoutViewport(winW, winH);
             gui_cmds = collectGui(gui_root, winW, winH, &rbx::gui::view());
+            if (have_world)
+                append_core_hud(&gui_cmds, gui_root, winW, winH);
         }
         r.drawGui(gui_cmds);
         const auto pf5 = std::chrono::steady_clock::now();

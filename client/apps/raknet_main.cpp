@@ -60,6 +60,8 @@
 #include "instance/teleport.h"
 #include "raknet/protocol.h"
 #include "view/view.h"
+#include "view/mesh_asset.h"
+#include "physics/physics.h"
 
 #include <nlohmann/json.hpp>
 
@@ -2310,6 +2312,11 @@ int raknetMain(int argc, char** argv) {
     } else {
       printf("raknet: connected; %s (headful — close the window or Ctrl+C)\n",
              seconds > 0 ? "bounded run" : "running until interrupted");
+      rbx::physics::set_mesh_provider(
+          [](const std::string& uri, std::vector<float>* positions,
+             std::vector<uint32_t>* indices) {
+            return rbxclient::mesh_geometry_lookup(uri, positions, indices);
+          });
       auto boxes = [&]() -> std::vector<rbxclient::ViewBox> {
         if (live && live->has_world())
           return rbxclient::collectBoxes(live->root());
@@ -2319,11 +2326,10 @@ int raknetMain(int argc, char** argv) {
       // keeps ACKs flowing and feeds the same parser the headless loop feeds.
       auto tick = [&](double dt) -> bool {
         if (g_stop) return false;
-        // Drain everything queued, not a time slice: the join snapshot is
-        // ~1 MB in one burst, and anything left in the socket buffer while
-        // the frame is drawn is dropped by the OS.
+        const auto tp0 = std::chrono::steady_clock::now();
         client.pump(0);
         client.sendAcks();
+        const auto tp1 = std::chrono::steady_clock::now();
         if (injectRejoin() || session_dead)
           return false;
         if (join_stalled()) {
@@ -2357,9 +2363,32 @@ int raknetMain(int argc, char** argv) {
           session_up = false;
           return false;
         }
+        const auto tp2 = std::chrono::steady_clock::now();
+        std::chrono::steady_clock::time_point tp3 = tp2, tp4 = tp2;
         if (live) {
           live->pump(dt);
+          tp3 = std::chrono::steady_clock::now();
           tickLocalPlayer(dt);
+          tp4 = std::chrono::steady_clock::now();
+        }
+        {
+          using ms = std::chrono::duration<double, std::milli>;
+          static double acc[4] = {0, 0, 0, 0};
+          static int n = 0;
+          static auto last = tp0;
+          acc[0] += ms(tp1 - tp0).count();
+          acc[1] += ms(tp2 - tp1).count();
+          acc[2] += ms(tp3 - tp2).count();
+          acc[3] += ms(tp4 - tp3).count();
+          ++n;
+          if (tp4 - last >= std::chrono::seconds(2)) {
+            printf("[perf-tick] net=%.1f input=%.1f live=%.1f player=%.1f\n",
+                   acc[0] / n, acc[1] / n, acc[2] / n, acc[3] / n);
+            fflush(stdout);
+            for (double& v : acc) v = 0.0;
+            n = 0;
+            last = tp4;
+          }
         }
         if (pending_teleport) {
           if (rbx::teleport::consume_cancelled()) {
