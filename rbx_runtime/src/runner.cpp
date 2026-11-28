@@ -21,7 +21,7 @@
 // defaults this flag to false, which asserts (debug) or miscomputes (release)
 // on such bytecode. Flip it on for the lifetime of this runner.
 namespace FFlag {
-extern __attribute__((weak)) Luau::FValue<bool> LuauCallFeedback;
+__attribute__((weak)) Luau::FValue<bool> LuauCallFeedback("LuauCallFeedback", true, false);
 }
 
 namespace {
