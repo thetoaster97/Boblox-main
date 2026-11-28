@@ -1,0 +1,47 @@
+name: Build & Deploy Web Client
+
+on:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Emscripten
+        uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: latest
+
+      - name: Configure and Build Wasm
+        run: |
+          mkdir build-web && cd build-web
+          emcmake cmake .. -DCMAKE_BUILD_TYPE=Release
+          emmake make roblox_main -j$(nproc)
+          mkdir -p ../dist
+          cp client/apps/roblox_main.html ../dist/index.html
+          cp client/apps/roblox_main.js ../dist/
+          cp client/apps/roblox_main.wasm ../dist/
+          [ -f client/apps/roblox_main.data ] && cp client/apps/roblox_main.data ../dist/ || true
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v4
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: './dist'
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
