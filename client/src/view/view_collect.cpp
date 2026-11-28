@@ -19,11 +19,39 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <unordered_map>
 #include <variant>
 
 namespace rbxclient {
 
 namespace {
+
+bool view_debug() {
+    static const bool on = std::getenv("RBX_VIEW_DEBUG") != nullptr;
+    return on;
+}
+
+struct PartClass {
+    bool part = false;
+    bool mesh_part = false;
+    bool mesh_child = false;
+};
+
+const PartClass& part_class(const rbx::Instance* inst) {
+    static std::unordered_map<const rbx::ClassInfo*, PartClass> cache;
+    const rbx::ClassInfo* ci = inst->class_info();
+    auto it = cache.find(ci);
+    if (it != cache.end())
+        return it->second;
+    PartClass pc;
+    const rbx::PropInfo* cf = rbx::find_property(ci, "CFrame");
+    const rbx::PropInfo* sz = rbx::find_property(ci, "Size");
+    pc.part = cf && sz && cf->type == rbx::PropType::CFrame &&
+              sz->type == rbx::PropType::Vector3;
+    pc.mesh_part = inst->is_a("MeshPart");
+    pc.mesh_child = inst->is_a("FileMesh") || inst->is_a("SpecialMesh");
+    return cache.emplace(ci, pc).first->second;
+}
 
 // The replicated avatar is a Workspace Model named after the Player. The
 // official client links it into Player.Character; we use the same link when
@@ -37,7 +65,7 @@ const rbx::Instance* findLocalCharacter(const rbx::Instance* root) {
     if (!players)
         return nullptr;
     const long long self = rbx::local_user_id();
-    if (std::getenv("RBX_VIEW_DEBUG"))
+    if (view_debug())
         std::printf("view: players=%zu self=%lld\n", players->children().size(),
                     self);
     const rbx::Instance* fallback = nullptr;
@@ -58,12 +86,12 @@ const rbx::Instance* findLocalCharacter(const rbx::Instance* root) {
         rbx::Variant uid;
         if (player->get_prop("UserId", uid)) {
             const auto* id = std::get_if<int64_t>(&uid);
-            if (std::getenv("RBX_VIEW_DEBUG"))
+            if (view_debug())
                 std::printf("view: player %s uid=%lld char=%s\n",
                             player->name().c_str(), id ? *id : -1,
                             (*character)->name().c_str());
             if (id && *id == self) {
-                if (std::getenv("RBX_VIEW_DEBUG")) {
+                if (view_debug()) {
                     std::printf("view: local char children=%zu\n",
                                 (*character)->children().size());
                     const rbx::Instance* bc = nullptr;
@@ -197,6 +225,8 @@ std::vector<ViewBox> collectBoxes(const rbx::Instance* root) {
     std::vector<ViewBox> out;
     if (!root)
         return out;
+    static size_t last_count = 0;
+    out.reserve(last_count + 64);
     const rbx::Instance* local_character = findLocalCharacter(root);
     // Iterative DFS (worlds are thousands deep via services; no recursion).
     std::vector<const rbx::Instance*> stack{root};
@@ -211,14 +241,11 @@ std::vector<ViewBox> collectBoxes(const rbx::Instance* root) {
         // bounding box paints a black slab over the avatar (the old viewer's
         // torso was mostly an accessory handle); the official client draws
         // the accessory mesh instead. Omit the box until mesh data exists.
+        const PartClass& pcls = part_class(cur);
+        if (!pcls.part)
+            continue;
         if (cur->name() == "Handle" && cur->parent() &&
             cur->parent()->is_a("Accessory"))
-            continue;
-        const rbx::PropInfo* cf = rbx::find_property(cur->class_info(), "CFrame");
-        const rbx::PropInfo* sz = rbx::find_property(cur->class_info(), "Size");
-        if (!cf || !sz)
-            continue;
-        if (cf->type != rbx::PropType::CFrame || sz->type != rbx::PropType::Vector3)
             continue;
         rbx::Variant vcf, vsz;
         if (!cur->get_prop("CFrame", vcf) || !cur->get_prop("Size", vsz))
@@ -273,13 +300,13 @@ std::vector<ViewBox> collectBoxes(const rbx::Instance* root) {
         // MeshPart carries its mesh directly; a Part can instead have one
         // DataModelMesh child (SpecialMesh/FileMesh).  The native client has
         // both forms, and they use different sizing rules.
-        if (cur->is_a("MeshPart")) {
+        if (pcls.mesh_part) {
             b.mesh_uri = content_text(cur, {"MeshId", "MeshContent"});
             b.texture_uri = content_text(cur, {"TextureID", "TextureContent"});
             b.mesh_mode = b.mesh_uri.empty() ? 0 : 1;
         } else {
             for (const auto& child : cur->children()) {
-                if (child->is_a("FileMesh") || child->is_a("SpecialMesh")) {
+                if (part_class(child.get()).mesh_child) {
                     apply_data_mesh(child.get(), &b);
                     break;
                 }
@@ -288,8 +315,9 @@ std::vector<ViewBox> collectBoxes(const rbx::Instance* root) {
         b.local_avatar = local_character &&
                          isDescendantOf(cur, local_character);
         b.name = cur->name();
-        out.push_back(b);
+        out.push_back(std::move(b));
     }
+    last_count = out.size();
     return out;
 }
 
@@ -300,38 +328,36 @@ CameraFocus focusCamera(const std::vector<ViewBox>& boxes) {
     // Non-finite positions (NaN/Inf f32s ride the wire in live physics
     // data) can never frame: skip them here so one bad Part cannot NaN
     // the whole camera. Callers can compare counts for diagnostics.
-    std::vector<ViewBox> finite;
+    std::vector<const ViewBox*> finite;
     finite.reserve(boxes.size());
     for (const auto& b : boxes) {
         if (std::isfinite(b.px) && std::isfinite(b.py) &&
             std::isfinite(b.pz) && std::isfinite(b.sx) &&
             std::isfinite(b.sy) && std::isfinite(b.sz))
-            finite.push_back(b);
+            finite.push_back(&b);
     }
     if (finite.empty())
         return f;
-    // Local avatar first (official third-person start), then spawn pads.
-    // Fall back to everything when neither exists.
-    const std::vector<ViewBox>* set = &finite;
-    std::vector<ViewBox> avatars;
-    for (const auto& b : finite) {
-        if (b.local_avatar)
+    const std::vector<const ViewBox*>* set = &finite;
+    std::vector<const ViewBox*> avatars;
+    for (const ViewBox* b : finite) {
+        if (b->local_avatar)
             avatars.push_back(b);
     }
-    std::vector<ViewBox> spawns;
+    std::vector<const ViewBox*> spawns;
     if (avatars.empty()) {
-        for (const auto& b : finite) {
-            if (b.name == "SpawnLocation")
+        for (const ViewBox* b : finite) {
+            if (b->name == "SpawnLocation")
                 spawns.push_back(b);
         }
     }
     if (!avatars.empty()) {
         set = &avatars;
         f.has_avatar = true;
-        for (const auto& b : avatars) {
+        for (const ViewBox* bp : avatars) {
+            const ViewBox& b = *bp;
             if (b.name != "HumanoidRootPart")
                 continue;
-            // CFrame LookVector is -Z: (-R02, -R12, -R22).
             f.fx = -b.r02;
             f.fy = -b.r12;
             f.fz = -b.r22;
@@ -364,10 +390,10 @@ CameraFocus focusCamera(const std::vector<ViewBox>& boxes) {
     xs.reserve(set->size());
     ys.reserve(set->size());
     zs.reserve(set->size());
-    for (const auto& b : *set) {
-        xs.push_back(b.px);
-        ys.push_back(b.py);
-        zs.push_back(b.pz);
+    for (const ViewBox* bp : *set) {
+        xs.push_back(bp->px);
+        ys.push_back(bp->py);
+        zs.push_back(bp->pz);
     }
     f.cx = median_axis(std::move(xs));
     f.cy = median_axis(std::move(ys));
@@ -380,7 +406,8 @@ CameraFocus focusCamera(const std::vector<ViewBox>& boxes) {
     // (0, 1, 10, 100, …), so the percentile is explicit here.
     std::vector<double> reach;
     reach.reserve(set->size());
-    for (const auto& b : *set) {
+    for (const ViewBox* bp : *set) {
+        const ViewBox& b = *bp;
         const double d = std::sqrt((b.px - f.cx) * (b.px - f.cx) +
                                    (b.py - f.cy) * (b.py - f.cy) +
                                    (b.pz - f.cz) * (b.pz - f.cz));

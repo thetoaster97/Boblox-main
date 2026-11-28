@@ -17,6 +17,7 @@
 //
 // Built only when SDL3 + OpenGL dev are present at configure time. Without
 // them view_stub.cpp takes over and --headful fails loudly.
+#include <chrono>
 #include "view/view.h"
 
 #include "gui/gui_layout.h"
@@ -1600,6 +1601,9 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
     bool shot_saved = false;
     bool running = true;
     Uint64 lastTick = SDL_GetTicks();
+    double perfAcc[6] = {0, 0, 0, 0, 0, 0};
+    int perfFrames = 0;
+    Uint64 perfLast = lastTick;
     Uint64 lastTitle = 0;
     float mouseLastX = 0, mouseLastY = 0;
     bool mouseTracked = false;
@@ -1725,11 +1729,15 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
         const Uint64 now = SDL_GetTicks();
         const double dt = double(now - lastTick) / 1000.0;
         lastTick = now;
+        const auto pf0 = std::chrono::steady_clock::now();
         if (tick && !tick(dt))
             break;
+        const auto pf1 = std::chrono::steady_clock::now();
 
         const std::vector<ViewBox> boxes = boxFn();
+        const auto pf2 = std::chrono::steady_clock::now();
         const CameraFocus focus = focusCamera(boxes);
+        const auto pf3 = std::chrono::steady_clock::now();
         const bool have_world = !boxes.empty();
         ViewCamera viewCam;
         const bool use_view_cam =
@@ -1818,13 +1826,16 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
             camPos = want;
             camTarget = target;
         }
-        const float smooth = 1.0f - std::exp(-float(dt) * 8.0f);
-        camPos = lerp(camPos, want, smooth);
-        camTarget = lerp(camTarget, target, smooth);
+        if (!use_view_cam) {
+            const float smooth = 1.0f - std::exp(-float(dt) * 8.0f);
+            camPos = lerp(camPos, want, smooth);
+            camTarget = lerp(camTarget, target, smooth);
+        }
         had_world = have_world;
 
         r.draw(boxes, focus, camPos, camTarget, have_world,
                use_view_cam ? float(viewCam.fov_y) : 70.0f);
+        const auto pf4 = std::chrono::steady_clock::now();
         std::vector<GuiDrawCommand> gui_cmds;
         if (guiFn) {
             const rbx::Instance* gui_root = guiFn();
@@ -1832,6 +1843,7 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
             gui_cmds = collectGui(gui_root, winW, winH, &rbx::gui::view());
         }
         r.drawGui(gui_cmds);
+        const auto pf5 = std::chrono::steady_clock::now();
 
         const rbx::gui::Cursor want_cursor = rbx::gui::cursor();
         if (want_cursor != last_cursor) {
@@ -1880,6 +1892,30 @@ int runViewerImpl(const std::function<std::vector<ViewBox>()>& boxFn,
         // appears to update in bursts.
         rbx_wasm_present_frame();
 #endif
+        {
+            using ms = std::chrono::duration<double, std::milli>;
+            const auto pf6 = std::chrono::steady_clock::now();
+            perfAcc[0] += ms(pf1 - pf0).count();
+            perfAcc[1] += ms(pf2 - pf1).count();
+            perfAcc[2] += ms(pf3 - pf2).count();
+            perfAcc[3] += ms(pf4 - pf3).count();
+            perfAcc[4] += ms(pf5 - pf4).count();
+            perfAcc[5] += ms(pf6 - pf5).count();
+            perfFrames++;
+            if (now - perfLast >= 2000 && perfFrames > 0) {
+                const double n = double(perfFrames);
+                std::printf("[perf] fps=%.1f frame=%.1fms tick=%.1f collect=%.1f focus=%.1f draw=%.1f gui=%.1f swap=%.1f parts=%zu cam=%s\n",
+                            n * 1000.0 / double(now - perfLast),
+                            (perfAcc[0] + perfAcc[1] + perfAcc[2] + perfAcc[3] + perfAcc[4] + perfAcc[5]) / n,
+                            perfAcc[0] / n, perfAcc[1] / n, perfAcc[2] / n,
+                            perfAcc[3] / n, perfAcc[4] / n, perfAcc[5] / n,
+                            boxes.size(), use_view_cam ? "game" : "orbit");
+                std::fflush(stdout);
+                for (double& a : perfAcc) a = 0.0;
+                perfFrames = 0;
+                perfLast = now;
+            }
+        }
     }
 
     SDL_DestroyCursor(cursor_arrow);
