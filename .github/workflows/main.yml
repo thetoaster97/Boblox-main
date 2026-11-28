@@ -37,18 +37,20 @@ jobs:
 
       - name: Build OpenSSL & Zstd for Emscripten
         run: |
-          # 1. OpenSSL
+          # 1. OpenSSL (pass CC=emcc directly so Configure doesn't double-prefix the path)
           mkdir -p third_party/openssl-wasm && cd third_party/openssl-wasm
           curl -sL https://www.openssl.org/source/openssl-3.0.15.tar.gz | tar xz --strip-components=1
-          emconfigure ./Configure linux-generic32 no-asm no-threads no-shared no-dso no-engine --prefix="$GITHUB_WORKSPACE/third_party/deps-install"
-          emmake make -j$(nproc) build_libs
-          emmake make install_dev
+          ./Configure linux-generic32 no-asm no-threads no-shared no-dso no-engine \
+            --prefix="$GITHUB_WORKSPACE/third_party/deps-install" \
+            CC=emcc AR=emar RANLIB=emranlib
+          make -j$(nproc) build_libs
+          make install_dev
           cd "$GITHUB_WORKSPACE"
 
           # 2. Zstd
           mkdir -p third_party/zstd-wasm && cd third_party/zstd-wasm
           curl -sL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz | tar xz --strip-components=1
-          emmake make -C lib libzstd.a -j$(nproc)
+          make -C lib libzstd.a -j$(nproc) CC=emcc AR=emar
           cp lib/libzstd.a "$GITHUB_WORKSPACE/third_party/deps-install/lib/"
           cp lib/zstd.h "$GITHUB_WORKSPACE/third_party/deps-install/include/"
 
