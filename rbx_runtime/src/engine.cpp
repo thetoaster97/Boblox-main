@@ -25,7 +25,9 @@
 #include <vector>
 
 // Production bytecode (and our parity with runner.cpp) needs CALLFB on.
-LUAU_FASTFLAG(LuauCallFeedback)
+namespace FFlag {
+extern __attribute__((weak)) Luau::FValue<bool> LuauCallFeedback;
+}
 
 namespace rbxch {
 namespace engine {
@@ -230,7 +232,8 @@ Environment* create(const Options& opts) {
     auto* env = new Environment();
     env->opts = opts;
     env->opts.profile = Profile::Engine; // always the engine surface
-    FFlag::LuauCallFeedback.value = true; // same as runner.cpp (CALLFB)
+    if (&FFlag::LuauCallFeedback)
+        FFlag::LuauCallFeedback.value = true; // same as runner.cpp (CALLFB)
     env->L = luaL_newstate();
     setup_sandbox(env->L, env->opts); // installs libs + all matching modules
     // Materialize the scheduler up front: Luau has no userdata finalizers, so

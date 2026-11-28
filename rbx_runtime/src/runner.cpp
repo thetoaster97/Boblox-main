@@ -20,7 +20,9 @@
 // enabled, which emits LOP_CALLFB instructions after namecalls. The upstream VM
 // defaults this flag to false, which asserts (debug) or miscomputes (release)
 // on such bytecode. Flip it on for the lifetime of this runner.
-LUAU_FASTFLAG(LuauCallFeedback)
+namespace FFlag {
+extern __attribute__((weak)) Luau::FValue<bool> LuauCallFeedback;
+}
 
 namespace {
 
@@ -43,7 +45,8 @@ Result run(const void* code, size_t size, const Options& opts) {
     Options o = opts; // stable copy: sandbox options outlive setup_sandbox()
 
     lua_State* L = luaL_newstate();
-    FFlag::LuauCallFeedback.value = true; // Roblox production bytecode uses CALLFB
+    if (&FFlag::LuauCallFeedback)
+        FFlag::LuauCallFeedback.value = true; // Roblox production bytecode uses CALLFB
     setup_sandbox(L, o);
 
     int loadres = luau_load(L, "=challenge", (const char*)code, size, 0);
