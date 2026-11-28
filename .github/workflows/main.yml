@@ -16,7 +16,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Clone missing third_party submodules from .gitmodules
+      - name: Clone all submodules from .gitmodules
         run: |
           git config -f .gitmodules --get-regexp '^submodule\..*\.path$' | while read path_key path; do
             url_key=$(echo $path_key | sed 's/\.path/.url/')
@@ -25,21 +25,55 @@ jobs:
             git clone --depth 1 "$url" "$path"
           done
 
+      - name: Fetch nlohmann/json header
+        run: |
+          mkdir -p third_party/json/include/nlohmann
+          curl -sL https://github.com/nlohmann/json/releases/latest/download/json.hpp -o third_party/json/include/nlohmann/json.hpp
+
       - name: Setup Emscripten
         uses: mymindstorm/setup-emsdk@v14
         with:
           version: latest
 
+      - name: Build OpenSSL & Zstd for Emscripten
+        run: |
+          # 1. OpenSSL
+          mkdir -p third_party/openssl-wasm && cd third_party/openssl-wasm
+          curl -sL https://www.openssl.org/source/openssl-3.0.15.tar.gz | tar xz --strip-components=1
+          emconfigure ./Configure linux-generic32 no-asm no-threads no-shared no-dso no-engine --prefix="$GITHUB_WORKSPACE/third_party/deps-install"
+          emmake make -j$(nproc) build_libs
+          emmake make install_dev
+          cd "$GITHUB_WORKSPACE"
+
+          # 2. Zstd
+          mkdir -p third_party/zstd-wasm && cd third_party/zstd-wasm
+          curl -sL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz | tar xz --strip-components=1
+          emmake make -C lib libzstd.a -j$(nproc)
+          cp lib/libzstd.a "$GITHUB_WORKSPACE/third_party/deps-install/lib/"
+          cp lib/zstd.h "$GITHUB_WORKSPACE/third_party/deps-install/include/"
+
       - name: Configure and Build Wasm
         run: |
           mkdir build-web && cd build-web
-          emcmake cmake .. -DCMAKE_BUILD_TYPE=Release
-          emmake make roblox_main -j$(nproc)
+          emcmake cmake .. \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DNLOHMANN_JSON_INCLUDE_DIR="$GITHUB_WORKSPACE/third_party/json/include" \
+            -DOPENSSL_ROOT_DIR="$GITHUB_WORKSPACE/third_party/deps-install" \
+            -DOPENSSL_INCLUDE_DIR="$GITHUB_WORKSPACE/third_party/deps-install/include" \
+            -DOPENSSL_CRYPTO_LIBRARY="$GITHUB_WORKSPACE/third_party/deps-install/lib/libcrypto.a" \
+            -DOPENSSL_SSL_LIBRARY="$GITHUB_WORKSPACE/third_party/deps-install/lib/libssl.a" \
+            -DZSTD_INCLUDE_DIR="$GITHUB_WORKSPACE/third_party/deps-install/include" \
+            -DZSTD_LIBRARY="$GITHUB_WORKSPACE/third_party/deps-install/lib/libzstd.a" \
+            -DUSE_SSE4_1=OFF -DUSE_SSE4_2=OFF -DUSE_AVX=OFF -DUSE_AVX2=OFF -DUSE_LZCNT=OFF -DUSE_TZCNT=OFF -DUSE_F16C=OFF -DUSE_FMADD=OFF \
+            -DTARGET_UNIT_TESTS=OFF -DTARGET_HELLO_WORLD=OFF -DTARGET_PERFORMANCE_TEST=OFF -DTARGET_SAMPLES=OFF -DTARGET_VIEWER=OFF \
+            -DBUILD_TESTING=OFF \
+            -DENABLE_FUZZING=OFF
+          emmake make roblox -j$(nproc)
           mkdir -p ../dist
-          cp client/apps/roblox_main.html ../dist/index.html
-          cp client/apps/roblox_main.js ../dist/
-          cp client/apps/roblox_main.wasm ../dist/
-          [ -f client/apps/roblox_main.data ] && cp client/apps/roblox_main.data ../dist/ || true
+          cp client/roblox.html ../dist/index.html
+          cp client/roblox.js ../dist/
+          cp client/roblox.wasm ../dist/
+          [ -f client/roblox.data ] && cp client/roblox.data ../dist/ || true
 
       - name: Setup Pages
         uses: actions/configure-pages@v4
