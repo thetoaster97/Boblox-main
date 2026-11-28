@@ -35,7 +35,17 @@ jobs:
         with:
           version: latest
 
+      - name: Cache compiled Wasm dependencies
+        id: cache-deps
+        uses: actions/cache@v4
+        with:
+          path: |
+            third_party/deps-install
+            ${{ env.EMSDK }}/upstream/emscripten/cache
+          key: wasm-deps-v2-${{ runner.os }}
+
       - name: Build OpenSSL, Zstd & CURL stub for Emscripten
+        if: steps.cache-deps.outputs.cache-hit != 'true'
         run: |
           # 1. OpenSSL
           mkdir -p third_party/openssl-wasm && cd third_party/openssl-wasm
@@ -55,11 +65,15 @@ jobs:
           cp lib/zstd.h "$GITHUB_WORKSPACE/third_party/deps-install/include/"
           cd "$GITHUB_WORKSPACE"
 
-          # 3. Minimal CURL stub so CMake's FindCURL passes
-          mkdir -p third_party/deps-install/include/curl
-          printf '#pragma once\n#include <stddef.h>\ntypedef void CURL;\ntypedef int CURLcode;\n#define CURLE_OK 0\n#define CURLOPT_URL 10002\n#define CURLOPT_WRITEFUNCTION 20011\n#define CURLOPT_WRITEDATA 10001\n#define CURLOPT_HTTPHEADER 10023\n#define CURLOPT_POSTFIELDS 10015\n#define CURLOPT_POSTFIELDSIZE 60\n#define CURLOPT_USERAGENT 10018\n#define CURLOPT_FOLLOWLOCATION 52\n#define CURLOPT_TIMEOUT 13\n#define CURLOPT_SSL_VERIFYPEER 64\n#define CURLOPT_SSL_VERIFYHOST 81\n#define CURLOPT_ACCEPT_ENCODING 10102\n#define CURLINFO_RESPONSE_CODE 0x200002\nstruct curl_slist { char *data; struct curl_slist *next; };\n#ifdef __cplusplus\nextern "C" {\n#endif\nstatic inline CURL* curl_easy_init(void) { return (CURL*)1; }\nstatic inline void curl_easy_cleanup(CURL* c) { (void)c; }\nstatic inline CURLcode curl_easy_setopt(CURL* c, int opt, ...) { (void)c; (void)opt; return 0; }\nstatic inline CURLcode curl_easy_perform(CURL* c) { (void)c; return 1; }\nstatic inline CURLcode curl_easy_getinfo(CURL* c, int info, ...) { (void)c; (void)info; return 0; }\nstatic inline const char* curl_easy_strerror(CURLcode code) { (void)code; return "curl disabled in wasm"; }\nstatic inline struct curl_slist* curl_slist_append(struct curl_slist* list, const char* s) { (void)s; return list; }\nstatic inline void curl_slist_free_all(struct curl_slist* list) { (void)list; }\nstatic inline CURLcode curl_global_init(long flags) { (void)flags; return 0; }\nstatic inline void curl_global_cleanup(void) {}\n#ifdef __cplusplus\n}\n#endif\n' > third_party/deps-install/include/curl/curl.h
-          echo "void rbx_curl_stub(void) {}" > third_party/curl_stub.c
-          emcc -c third_party/curl_stub.c -o third_party/curl_stub.o
+          # 3. Real curl headers + no-op static archive so EVERY CURLOPT_* / CURLINFO_* exists
+          mkdir -p third_party/curl-src && cd third_party/curl-src
+          curl -sL https://github.com/curl/curl/releases/download/curl-8_11_0/curl-8.11.0.tar.gz | tar xz --strip-components=1
+          mkdir -p "$GITHUB_WORKSPACE/third_party/deps-install/include/curl"
+          cp include/curl/*.h "$GITHUB_WORKSPACE/third_party/deps-install/include/curl/"
+          cd "$GITHUB_WORKSPACE"
+
+          printf '#include <stdarg.h>\n#include <curl/curl.h>\nCURL* curl_easy_init(void) { return (CURL*)1; }\nvoid curl_easy_cleanup(CURL* c) { (void)c; }\nCURLcode curl_easy_setopt(CURL* c, CURLoption opt, ...) { (void)c; (void)opt; return CURLE_OK; }\nCURLcode curl_easy_perform(CURL* c) { (void)c; return CURLE_COULDNT_CONNECT; }\nCURLcode curl_easy_getinfo(CURL* c, CURLINFO info, ...) { (void)c; (void)info; return CURLE_OK; }\nconst char* curl_easy_strerror(CURLcode code) { (void)code; return "curl disabled in wasm"; }\nstruct curl_slist* curl_slist_append(struct curl_slist* list, const char* s) { (void)s; return list; }\nvoid curl_slist_free_all(struct curl_slist* list) { (void)list; }\nCURLcode curl_global_init(long flags) { (void)flags; return CURLE_OK; }\nvoid curl_global_cleanup(void) {}\n' > third_party/curl_stub.c
+          emcc -Ithird_party/deps-install/include -c third_party/curl_stub.c -o third_party/curl_stub.o
           emar rcs third_party/deps-install/lib/libcurl.a third_party/curl_stub.o
 
       - name: Configure and Build Wasm
