@@ -71,6 +71,7 @@ add_library(rbx_solve STATIC
     src/solve/client_events.cpp
     src/solve/joindata.cpp
     src/engine/live_runtime.cpp
+    src/engine/core_ui.cpp
     src/exec/exec.cpp
     src/send/bridge.cpp
     src/send/entity_batch.cpp

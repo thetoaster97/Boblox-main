@@ -23,6 +23,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 struct lua_State;
@@ -66,6 +67,10 @@ lua_State* state(Environment& env);
 // that, because those formats live in the client transport layer).
 void set_module_source(Environment& env, const rbx::Instance* module,
                        std::vector<uint8_t> chunk);
+
+using ModuleLoader =
+    std::function<bool(const rbx::Instance*, std::vector<uint8_t>*)>;
+void set_module_loader(Environment& env, ModuleLoader loader);
 
 // Point the Engine sandbox's `game` / `workspace` / GetService surface at an
 // already-applied DataModel tree instead of the empty service singletons

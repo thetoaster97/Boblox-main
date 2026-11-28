@@ -19,6 +19,9 @@
 #include "solve/standardize.h"
 #include "common/util.h"
 #include "exec/exec.h"
+#include "engine/core_ui.h"
+#include <unordered_set>
+#include <cstring>
 #include <cmath>
 
 #include "send/bridge.h"
@@ -934,7 +937,54 @@ struct LiveRuntime::Impl {
         }
     }
 
+    void scanForSourceHashes(const uint8_t* body, size_t len) {
+        if (!rep || rep->source_hash.empty() || len < 16)
+            return;
+        static std::unordered_set<uint64_t> known;
+        static size_t known_from = 0;
+        static long long msgs = 0, hits = 0;
+        static int logged = 0;
+        if (known_from != rep->source_hash.size()) {
+            known.clear();
+            for (const auto& kv : rep->source_hash) {
+                uint64_t k = 0;
+                std::memcpy(&k, kv.first.data(), 8);
+                known.insert(k);
+            }
+            known_from = rep->source_hash.size();
+        }
+        ++msgs;
+        for (size_t i = 0; i + 16 <= len; ++i) {
+            uint64_t k;
+            std::memcpy(&k, body + i, 8);
+            if (!known.count(k))
+                continue;
+            ++hits;
+            if (logged < 24) {
+                ++logged;
+                static const char* hx = "0123456789abcdef";
+                std::string ctx;
+                const size_t from = i >= 12 ? i - 12 : 0;
+                for (size_t q = from; q < i + 48 && q < len; ++q) {
+                    ctx.push_back(hx[body[q] >> 4]);
+                    ctx.push_back(hx[body[q] & 15]);
+                    if (q + 1 == i)
+                        ctx.push_back('|');
+                }
+                log("[hashscan] msg=" + std::to_string(msgs) + " len=" +
+                    std::to_string(len) + " off=" + std::to_string(i) +
+                    " ctx=" + ctx);
+            }
+        }
+        if (msgs % 300 == 0)
+            log("[hashscan] msgs=" + std::to_string(msgs) + " hits=" +
+                std::to_string(hits) + " known=" +
+                std::to_string(known.size()));
+    }
+
     void onLiveChain(const uint8_t* body, size_t len) {
+        if (snapshot_applied)
+            scanForSourceHashes(body, len);
         if (!snapshot_applied) {
             // A live item before the 0x84 marker is the practical end of the
             // snapshot (some servers omit the marker on rejoin). Build now and
@@ -1316,6 +1366,13 @@ struct LiveRuntime::Impl {
         // Players.LocalPlayer and WaitForChild("PlayerGui").
         snapshot_applied = true;
         ensureLocalPlayer();
+        {
+            std::string cerr;
+            if (!rbxclient::start_core_scripts(*env, rep->root.get(), &cerr))
+                log("core scripts: " + cerr);
+            else
+                log("core scripts: started");
+        }
         if (!exec_source.empty()) {
             std::string eerr;
             lua_State* L = rbxch::engine::state(*env);

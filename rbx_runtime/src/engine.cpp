@@ -41,6 +41,7 @@ struct Environment {
     // Owned here because the Instance tree is owned here: require() reads it
     // once, on first use, and the Lua side caches the returned value.
     std::map<const rbx::Instance*, std::vector<uint8_t>> module_sources;
+    ModuleLoader module_loader;
 };
 
 namespace {
@@ -124,7 +125,12 @@ int m_require(lua_State* L) {
         return 1; // [arg, cache, cached] — Lua keeps the top value
     lua_pop(L, 1); // [arg, cache]
 
-    const auto it = env->module_sources.find(mod);
+    auto it = env->module_sources.find(mod);
+    if (it == env->module_sources.end() && env->module_loader) {
+        std::vector<uint8_t> chunk;
+        if (env->module_loader(mod, &chunk))
+            it = env->module_sources.emplace(mod, std::move(chunk)).first;
+    }
     if (it == env->module_sources.end()) {
         luaL_error(L, "module '%s' has no loaded chunk", mod->name().c_str());
         return 0;
@@ -252,6 +258,10 @@ void set_module_source(Environment& env, const rbx::Instance* module,
     if (!module)
         return;
     env.module_sources[module] = std::move(chunk);
+}
+
+void set_module_loader(Environment& env, ModuleLoader loader) {
+    env.module_loader = std::move(loader);
 }
 
 void destroy(Environment* env) {

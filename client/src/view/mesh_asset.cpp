@@ -154,7 +154,12 @@ bool fetch_once(const std::string& url, const std::string& cookie,
     if (!cookie.empty() && roblox_asset_host(url))
         headers = curl_slist_append(
             headers, ("Cookie: " + cookie_header(cookie)).c_str());
-    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+#ifdef __EMSCRIPTEN__
+    const std::string request_url = url + "#rbxasync";
+#else
+    const std::string& request_url = url;
+#endif
+    curl_easy_setopt(curl, CURLOPT_URL, request_url.c_str());
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 45L);
